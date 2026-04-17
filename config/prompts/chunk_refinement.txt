@@ -1,0 +1,4 @@
+# Chunk Refinement Prompt
+# TODO: Implement actual prompt in Stage C5 (ChunkRefiner)
+
+Given the following text chunk, refine it to improve clarity and coherence.

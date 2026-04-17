@@ -1,0 +1,37 @@
+# Modular RAG MCP Server Configuration
+# This is the minimal configuration file for Stage A3
+
+llm:
+  provider: openai  # openai | azure | ollama | deepseek
+  model: gpt-4o-mini
+  api_key: ${OPENAI_API_KEY}
+  temperature: 0.0
+
+embedding:
+  provider: openai  # openai | local
+  model: text-embedding-3-small
+  api_key: ${OPENAI_API_KEY}
+  batch_size: 100
+
+vector_store:
+  provider: chroma
+  persist_directory: data/db/chroma
+  collection_name: default
+
+retrieval:
+  top_k: 10
+  hybrid_alpha: 0.5  # 0.0 = sparse-only, 1.0 = dense-only
+
+rerank:
+  enabled: false
+  provider: none  # none | cross-encoder | llm
+  model: null
+
+evaluation:
+  enabled: false
+  provider: ragas
+
+observability:
+  log_level: INFO
+  trace_file: logs/traces.jsonl
+  app_log_file: logs/app.log

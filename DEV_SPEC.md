@@ -514,7 +514,7 @@ LlamaIndex 为向量数据库定义了统一的 `VectorStore` 抽象接口，所
 - **配置文件结构示例** (`config/settings.yaml`)：
 	```yaml
 	llm:
-	  provider: azure  # azure | openai | ollama | deepseek
+	  provider: azure  # azure | openai | ollama | deepseek | claude
 	  model: gpt-4o
 	  # provider-specific configs...
 	
@@ -1185,6 +1185,7 @@ Hybrid Search 命中 Chunk（正文含 "[图片描述: 系统采用三层架构.
 │  │ · OpenAI   │ │ · BGE      │ │ · Semantic │ │ · Qdrant   │ │ · CrossEnc │ │ · DeepEval │  │
 │  │ · Ollama   │ │ · Ollama   │ │ · FixedLen │ │ · Pinecone │ │ · LLM      │ │ · Custom   │  │
 │  │ · DeepSeek │ │ · ...      │ │ · ...      │ │ · ...      │ │            │ │            │  │
+│  │ · Claude   │ │ · ...      │ │            │ │            │ │            │ │            │  │
 │  └────────────┘ └────────────┘ └────────────┘ └────────────┘ └────────────┘ └────────────┘  │
 └─────────────────────────────────────────────────────────────────────────────────────────────┘
 
@@ -1291,7 +1292,8 @@ smart-knowledge-hub/
 │   │   │   ├── azure_llm.py             # Azure OpenAI 实现
 │   │   │   ├── openai_llm.py            # OpenAI 实现
 │   │   │   ├── ollama_llm.py            # Ollama 本地模型实现
-│   │   │   └── deepseek_llm.py          # DeepSeek 实现
+│   │   │   ├── deepseek_llm.py          # DeepSeek 实现
+│   │   │   └── claude_llm.py           # Anthropic Claude 实现
 │   │   │
 │   │   ├── embedding/                   # Embedding 抽象
 │   │   │   ├── __init__.py
@@ -1430,8 +1432,9 @@ smart-knowledge-hub/
 
 | 抽象接口 | 当前默认实现 | 可替换选项 |
 |---------|------------|----------|
-| `LLMClient` | Azure OpenAI | OpenAI / Ollama / DeepSeek |
+| `LLMClient` | Azure OpenAI | OpenAI / Ollama / DeepSeek / Claude |
 | `EmbeddingClient` | OpenAI text-embedding-3 | BGE / Ollama 本地模型 |
+| `Splitter` | RecursiveCharacterTextSplitter | Semantic / FixedLength |
 | `VectorStore` | Chroma | Qdrant / Pinecone / Milvus |
 | `Reranker` | CrossEncoder | LLM Rerank / None (关闭) |
 | `Evaluator` | Ragas | DeepEval / 自定义指标 |
@@ -1547,7 +1550,7 @@ smart-knowledge-hub/
 
 # LLM 配置
 llm:
-  provider: azure           # azure | openai | ollama | deepseek
+  provider: azure           # azure | openai | ollama | deepseek | claude
   model: gpt-4o
   azure_endpoint: "..."
   api_key: "${AZURE_API_KEY}"
@@ -1640,9 +1643,9 @@ observability:
 
 | 任务编号 | 任务名称 | 状态 | 完成日期 | 备注 |
 |---------|---------|------|---------|------|
-| A1 | 初始化目录树与最小可运行入口 | [] | - | |
-| A2 | 引入 pytest 并建立测试目录约定 | [ ] | - | |
-| A3 | 配置加载与校验（Settings） | [ ] | - | |
+| A1 | 初始化目录树与最小可运行入口 | [x] | 2026-04-15 | pyproject.toml hatchling 配置修复 |
+| A2 | 引入 pytest 并建立测试目录约定 | [x] | 2026-04-18 | pytest 配置 + smoke tests |
+| A3 | 配置加载与校验（Settings） | [x] | 2026-04-18 | Settings dataclass + load + validate |
 
 #### 阶段 B：Libs 可插拔层
 
@@ -1655,13 +1658,14 @@ observability:
 | B5 | Reranker 抽象接口与工厂（含 None 回退） | [ ] | - | |
 | B6 | Evaluator 抽象接口与工厂 | [ ] | - | |
 | B7.1 | OpenAI-Compatible LLM 实现 | [ ] | - | |
-| B7.2 | Ollama LLM 实现 | [ ] | - | |
-| B7.3 | OpenAI Embedding 实现 | [ ] | - | |
-| B7.4 | Local Embedding 实现 | [ ] | - | |
-| B7.5 | Recursive Splitter 默认实现 | [ ] | - | |
-| B7.6 | ChromaStore 默认实现 | [ ] | - | |
-| B7.7 | LLM Reranker 实现 | [ ] | - | |
-| B7.8 | Cross-Encoder Reranker 实现 | [ ] | - | |
+| B7.2 | Anthropic Claude LLM 实现 | [ ] | - | |
+| B7.3 | Ollama LLM 实现 | [ ] | - | |
+| B7.4 | OpenAI Embedding 实现 | [ ] | - | |
+| B7.5 | Local Embedding 实现 | [ ] | - | |
+| B7.6 | Recursive Splitter 默认实现 | [ ] | - | |
+| B7.7 | ChromaStore 默认实现 | [ ] | - | |
+| B7.8 | LLM Reranker 实现 | [ ] | - | |
+| B7.9 | Cross-Encoder Reranker 实现 | [ ] | - | |
 
 #### 阶段 C：Ingestion Pipeline MVP
 
@@ -1731,21 +1735,21 @@ observability:
 
 | 阶段 | 总任务数 | 已完成 | 进度 |
 |------|---------|--------|------|
-| 阶段 A | 3 | 0 | 0% |
-| 阶段 B | 14 | 0 | 0% |
+| 阶段 A | 3 | 3 | 100% |
+| 阶段 B | 15 | 0 | 0% |
 | 阶段 C | 15 | 0 | 0% |
 | 阶段 D | 7 | 0 | 0% |
 | 阶段 E | 6 | 0 | 0% |
 | 阶段 F | 5 | 0 | 0% |
 | 阶段 G | 4 | 0 | 0% |
-| **总计** | **54** | **0** | **0%** |
+| **总计** | **55** | **5** | **9%** |
 
 
 ---
 
 ## 阶段 A：工程骨架与测试基座（目标：先可导入，再可测试）
 
-### A1：初始化目录树与最小可运行入口 ✅
+### A1：初始化目录树与最小可运行入口
 - **目标**：在 repo 根目录创建第 5.2 节所述目录骨架与空模块文件（可 import）。
 - **修改文件**：
   - `main.py`
@@ -1888,7 +1892,18 @@ observability:
   - `chat(messages)` 对输入 shape 校验清晰，异常信息可读（包含 provider 与错误类型）。
 - **测试方法**：`pytest -q tests/unit/test_llm_providers_smoke.py`。
 
-### B7.2：Ollama LLM（本地后端）
+### B7.2：Anthropic Claude LLM
+- **目标**：补齐 `claude_llm.py`，支持 Anthropic Claude API（支持 `chat(messages)` 与 `stream_chat(messages)`），并可被 mock 测试。
+- **修改文件**：
+  - `src/libs/llm/claude_llm.py`
+  - `tests/unit/test_claude_llm.py`（mock HTTP，不走真实网络）
+- **验收标准**：
+  - provider=claude 时可由 `LLMFactory` 创建。
+  - `chat(messages)` 支持 Claude 消息格式（role/content 列表）。
+  - 在连接失败/超时等场景下，抛出可读错误且不泄露敏感配置。
+- **测试方法**：`pytest -q tests/unit/test_claude_llm.py`。
+
+### B7.3：Ollama LLM（本地后端）
 - **目标**：补齐 `ollama_llm.py`，支持本地 HTTP endpoint（默认 `base_url` + `model`），并可被 mock 测试。
 - **修改文件**：
   - `src/libs/llm/ollama_llm.py`
@@ -1898,7 +1913,7 @@ observability:
   - 在连接失败/超时等场景下，抛出可读错误且不泄露敏感配置。
 - **测试方法**：`pytest -q tests/unit/test_ollama_llm.py`。
 
-### B7.3：OpenAI Embedding 实现
+### B7.4：OpenAI Embedding 实现
 - **目标**：补齐 `openai_embedding.py`，支持批量 `embed(texts)`，并可被 mock 测试。
 - **修改文件**：
   - `src/libs/embedding/openai_embedding.py`
@@ -1908,7 +1923,7 @@ observability:
   - 空输入、超长输入有明确行为（报错或截断策略由配置决定）。
 - **测试方法**：`pytest -q tests/unit/test_embedding_providers_smoke.py`。
 
-### B7.4：Local Embedding 实现（BGE/Ollama 占位）
+### B7.5：Local Embedding 实现（BGE/Ollama 占位）
 - **目标**：补齐 `local_embedding.py` 的默认实现路径（可先做占位/适配层），并在测试中用 Fake 向量保证链路可跑。
 - **修改文件**：
   - `src/libs/embedding/local_embedding.py`
@@ -1918,7 +1933,7 @@ observability:
   - 输出向量维度稳定（配置化或固定假维度），满足 ingestion/retrieval 的接口契约。
 - **测试方法**：`pytest -q tests/unit/test_local_embedding.py`。
 
-### B7.5：Recursive Splitter 默认实现
+### B7.6：Recursive Splitter 默认实现
 - **目标**：补齐 `recursive_splitter.py`，封装 LangChain 的切分逻辑，作为默认切分器。
 - **修改文件**：
   - `src/libs/splitter/recursive_splitter.py`
@@ -1928,7 +1943,7 @@ observability:
   - `split_text` 能正确处理 Markdown 结构（标题/代码块不被打断）。
 - **测试方法**：`pytest -q tests/unit/test_recursive_splitter_lib.py`。
 
-### B7.6：ChromaStore（VectorStore 默认后端）
+### B7.7：ChromaStore（VectorStore 默认后端）
 - **目标**：补齐 `chroma_store.py`，支持最小 `upsert(records)` 与 `query(vector, top_k, filters)`，并支持本地持久化目录（例如 `data/db/chroma/`）。
 - **修改文件**：
   - `src/libs/vector_store/chroma_store.py`
@@ -1938,7 +1953,7 @@ observability:
   - 在可用环境下完成一次最小 roundtrip：upsert→query 返回 deterministic 结果。
 - **测试方法**：`pytest -q tests/integration/test_chroma_store_roundtrip.py`（可选）。
 
-### B7.7：LLM Reranker（读取 rerank prompt）
+### B7.8：LLM Reranker（读取 rerank prompt）
 - **目标**：补齐 `llm_reranker.py`，读取 `config/prompts/rerank.txt` 构造 prompt（测试中可注入替代文本），并可在失败时返回可回退信号。
 - **修改文件**：
   - `src/libs/reranker/llm_reranker.py`
@@ -1948,7 +1963,7 @@ observability:
   - 输出严格结构化（例如 ranked ids），不满足 schema 时抛出可读错误。
 - **测试方法**：`pytest -q tests/unit/test_llm_reranker.py`。
 
-### B7.8：Cross-Encoder Reranker（本地/托管模型，占位可跑）
+### B7.9：Cross-Encoder Reranker（本地/托管模型，占位可跑）
 - **目标**：补齐 `cross_encoder_reranker.py`，支持对 Top-M candidates 打分排序；测试中用 mock scorer 保证 deterministic。
 - **修改文件**：
   - `src/libs/reranker/cross_encoder_reranker.py`

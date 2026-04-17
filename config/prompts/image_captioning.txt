@@ -1,0 +1,4 @@
+# Image Captioning Prompt
+# TODO: Implement actual prompt in Stage C7 (ImageCaptioner)
+
+Describe the content of this image in detail.
