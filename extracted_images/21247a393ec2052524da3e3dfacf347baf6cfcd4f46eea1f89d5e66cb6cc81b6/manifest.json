@@ -1,0 +1,14 @@
+{
+  "pdf_hash": "21247a393ec2052524da3e3dfacf347baf6cfcd4f46eea1f89d5e66cb6cc81b6",
+  "source_path": "C:\\Users\\Admin\\PycharmProjects\\MODULAR-RAG-MCP-SERVER\\tests\\fixtures\\sample_documents\\pdf_with_image.pdf",
+  "source_filename": "pdf_with_image.pdf",
+  "page_count": 1,
+  "extracted_at": "2026-04-24T02:40:25.092144",
+  "images": [
+    {
+      "index": 0,
+      "page": 1,
+      "filename": "img_0.png"
+    }
+  ]
+}

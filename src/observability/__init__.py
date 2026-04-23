@@ -1,1 +1,1 @@
-"""Observability layer - Logging, tracing, and evaluation."""
+"""可观测性层 - 日志记录、追踪和评估。"""

@@ -35,3 +35,8 @@ observability:
   log_level: INFO
   trace_file: logs/traces.jsonl
   app_log_file: logs/app.log
+
+splitter:
+  provider: recursive  # recursive | semantic | fixed
+  chunk_size: 500
+  chunk_overlap: 50

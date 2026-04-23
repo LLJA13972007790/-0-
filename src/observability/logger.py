@@ -1,7 +1,7 @@
-"""Observability logging utilities.
+"""Modular RAG MCP Server 的可观测性日志工具。
 
-Provides structured logging capabilities for the Modular RAG MCP Server.
-Logs are written to stderr to avoid polluting MCP stdout communication.
+提供 Modular RAG MCP Server 的结构化日志记录能力。
+日志写入 stderr 以避免污染 MCP stdout 通信。
 """
 
 import logging
@@ -9,14 +9,14 @@ import sys
 
 
 def get_logger(name: str, level: str = "INFO") -> logging.Logger:
-    """Get a configured logger instance.
+    """获取配置的日志记录器实例。
 
     Args:
-        name: Logger name (typically __name__ of the calling module).
-        level: Log level as string (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+        name: 日志记录器名称（通常是调用模块的 __name__）。
+        level: 作为字符串的日志级别（DEBUG, INFO, WARNING, ERROR, CRITICAL）。
 
     Returns:
-        A configured logger instance.
+        配置好的日志记录器实例。
     """
     logger = logging.getLogger(name)
 

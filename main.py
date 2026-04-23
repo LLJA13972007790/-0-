@@ -1,29 +1,29 @@
-"""Modular RAG MCP Server - Main Entry Point."""
+"""Modular RAG MCP Server - 主入口点。"""
 
 import sys
 from pathlib import Path
 
-# Add src to path for imports
+# 将 src 添加到导入路径
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from src.core.settings import load_settings
 
 
 def main() -> None:
-    """Main entry point for the MCP Server."""
+    """MCP 服务器的主入口点。"""
     try:
         settings = load_settings()
         print("Modular RAG MCP Server")
-        print(f"  LLM provider: {settings.llm.provider}")
-        print(f"  Embedding provider: {settings.embedding.provider}")
-        print(f"  Vector store: {settings.vector_store.provider}")
+        print(f"  LLM 提供者: {settings.llm.provider}")
+        print(f"  Embedding 提供者: {settings.embedding.provider}")
+        print(f"  向量存储: {settings.vector_store.provider}")
         print()
-        print("Use 'python -m mcp_server.server' to start the MCP server.")
+        print("使用 'python -m mcp_server.server' 启动 MCP 服务器。")
     except FileNotFoundError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+        print(f"错误: {e}", file=sys.stderr)
         sys.exit(1)
     except ValueError as e:
-        print(f"ERROR: {e}", file=sys.stderr)
+        print(f"错误: {e}", file=sys.stderr)
         sys.exit(1)
 
 

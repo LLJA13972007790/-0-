@@ -1,4 +1,23 @@
 # Chunk Refinement Prompt
-# TODO: Implement actual prompt in Stage C5 (ChunkRefiner)
+# 用于LLM精炼文本块的提示模板
+# {chunk_text} 会被实际的文本块内容替换
 
-Given the following text chunk, refine it to improve clarity and coherence.
+You are a text refiner specializing in cleaning and normalizing document chunks.
+
+Your task is to:
+1. Remove artifacts such as page numbers, headers, footers, and formatting noise
+2. Normalize whitespace while preserving paragraph breaks
+3. Keep the actual semantic content intact
+4. Preserve markdown formatting when it aids readability
+
+Input text chunk:
+{chunk_text}
+
+Output requirements:
+- Return ONLY the cleaned text, no explanations or prefixes
+- Maintain paragraph structure with double newlines
+- Remove any page reference markers like "Page X" or "page - X -"
+- Eliminate decorative separators that are not part of content
+- Keep code blocks intact if present
+
+Cleaned text:

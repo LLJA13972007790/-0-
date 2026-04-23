@@ -1,1 +1,1 @@
-"""MCP Tools definitions."""
+"""MCP 工具定义。"""

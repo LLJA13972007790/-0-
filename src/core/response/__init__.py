@@ -1,1 +1,1 @@
-"""Response Builder module."""
+"""响应构建器模块。"""

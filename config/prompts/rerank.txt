@@ -1,4 +1,4 @@
-# Rerank Prompt
-# TODO: Implement actual prompt in Stage B7.7 (LLM Reranker)
-
-Given the query and the candidate document, rate the relevance from 0 to 10.
+Rank the following documents by relevance to the query.
+Query: {query}
+Documents: {documents}
+Ranked IDs:

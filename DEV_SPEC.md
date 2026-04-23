@@ -187,16 +187,42 @@
 		- 动作：检索 `ingestion_history` 表，若发现相同 Hash 且状态为 `success` 的记录，则认定该文件未发生变更，直接跳过后续所有处理（解析、切分、LLM重写），实现**零成本 (Zero-Cost)** 的增量更新。
 	- **解析与标准化**：
 		- 当前范围：**仅实现 PDF -> canonical Markdown 子集** 的转换。
-	- 技术选型（Python PDF -> Markdown）：
-		- **首选：MarkItDown**（作为默认 PDF 解析/转换引擎）。优点是直接产出 Markdown 形态文本，便于与后续 `RecursiveCharacterTextSplitter` 的 separators 配合。
-	- 输出标准 `Document`：`id|source|text(markdown)|metadata`。metadata 至少包含 `source_path`, `doc_type`, `title/heading_outline`, `page/slide`（如适用）, `images`（图片引用列表）。
-	- Loader 不负责切分：只做“格式统一 + 结构抽取 + 引用收集”，确保切分策略可独立迭代与度量。
+	- **技术选型（Python PDF -> Markdown）**：
+		- **C3.1 纯文字 PDF**：使用 MarkItDown 作为首选解析引擎。优点是直接产出 Markdown 形态文本，便于与后续 `RecursiveCharacterTextSplitter` 的 separators 配合。
+		- **C3.2 带图片 PDF**：使用 PyMuPDF (fitz) 进行解析和图片提取，采用集中式仓储管理：
+			- 图片存储在：`extracted_images/{pdf_hash}/images/`
+			- `manifest.json` 记录 PDF 信息和页面对应关系
+			- Markdown 中包含图片引用：`![alt](filename)`
+	- 输出标准 `Document`：`id|source|text(markdown)|metadata`。metadata 至少包含：
+		- `source_path`: 原始文件路径
+		- `doc_type`: 文档类型（如 “pdf”）
+		- `pdf_hash`: PDF 文件的 SHA256 哈希值
+		- `page_count`: PDF 总页数
+		- `images`: 图片引用列表（如果没有图片则为空列表 `[]`）
+			- 每项包含：`index`, `page`, `image_index_on_page`, `filename`, `path`, `relative_path`, `width`, `height`, `ext`, `md_ref`
+	- Loader 不负责切分：只做”格式统一 + 结构抽取 + 引用收集”，确保切分策略可独立迭代与度量。
+	- **错误处理与 Metadata 记录规范**：
+		- Loader 阶段若发生错误（如文件损坏、解析失败），需将错误信息记录在 `Document.metadata` 中：
+			- `load_error`: 错误类型（如 `file_not_found`, `parse_failed`, `empty_content`）
+			- `load_error_detail`: 详细的错误描述
+			- `load_failed_at`: 失败发生的阶段（如 `markitdown`, `pymupdf`, `pypdf2_fallback`）
+		- 此规范确保文档级别的错误可追溯，不影响后续阶段继续处理（若仍可继续）
 
 - Splitter（LangChain 负责切分；独立、可控）
 	- **实现方案：使用 LangChain 的 `RecursiveCharacterTextSplitter` 进行切分。**
 		- 优势：该方法对 Markdown 文档的结构（标题、段落、列表、代码块）有天然的适配性，能够通过配置语义断点（Separators）实现高质量、语义完整的切块。
 	- Splitter 输入：Loader 产出的 Markdown `Document`。
 	- Splitter 输出：若干 `Chunk`（或 Document-like chunks），每个 chunk 必须携带稳定的定位信息与来源信息：`source`, `chunk_index`, `start_offset/end_offset`（或等价定位字段）。
+	- **图片引用传递机制**：
+		- 使用正则 `![]()` 匹配 Markdown 图片引用
+		- 将 `Document.metadata["images"]` 中的图片信息按引用分配到各 `Chunk.metadata["images"]`
+		- 每个 Chunk 只保留其文本中实际引用的图片，无图片的 Chunk 其 `images` 为空列表
+		- 传递的信息包括：`filename`, `page`, `path`, `width`, `height`, `md_ref` 等
+	- **错误处理与 Metadata 记录规范**：
+		- Splitter 阶段若发生错误（如文本为空、分割超时），需将错误信息记录在 `Document.metadata` 中：
+			- `split_error`: 错误类型（如 `empty_text`, `split_timeout`, `invalid_config`）
+			- `split_error_detail`: 详细的错误描述
+		- 此规范确保文档级别的分割错误可追溯，切分失败不影响 Transform 阶段继续执行（若返回空 chunk 列表则 pipeline 终止）
 
 - Transform & Enrichment（结构转换与深度增强）
 	本阶段是 ETL 管道的核心“智力”环节，负责将 Splitter 产出的非结构化文本块转化为结构化、富语义的智能切片（Smart Chunk）。
@@ -207,12 +233,31 @@
 			- 动作：合并在逻辑上紧密相关但被物理切断的段落，剔除无意义的页眉页脚或乱码（去噪），确保每个 Chunk 是自包含（Self-contained）的语义单元。
 		2. **语义元数据注入 (Semantic Metadata Enrichment)**：
 			- 策略：在基础元数据（路径、页码）之上，利用 LLM 提取高维语义特征。
-			- 产出：为每个 Chunk 自动生成 `Title`（精准小标题）、`Summary`（内容摘要）和 `Tags`（主题标签），并将其注入到 Metadata 字段中，支持后续的混合检索与精确过滤。
+			- 产出：为每个 Chunk 自动生成 `Title`（精准小标题）、`Summary`（内容摘要）和 `Tags`（主题标签）。
+			- **存储方案（方案C：Text + Metadata 双写）**：
+				- **追加到 text**：将 title/summary/tags 注入到 chunk.text 前面（格式：`[TITLE: xxx]\n[SUMMARY: xxx]\n[TAGS: tag1, tag2]\n\n`），确保能被 embedding 覆盖，可被检索命中。
+				- **同时存到 metadata**：保持 title/summary/tags 结构化字段，便于后续展示（如搜索结果展示标题）。
+				- **注入标记**：`enrichment_injected: true` 标记该 chunk 已完成富化注入。
+			- **为什么不用纯 Metadata**：
+				- 如果只存 metadata，title/summary 不会被 embedding 覆盖，检索时搜不到语义相关内容。
+				- 注入 text 确保 LLM 生成的语义信息参与向量计算，提升检索质量。
 		3. **多模态增强 (Multimodal Enrichment / Image Captioning)**：
 			- 策略：扫描文档片段中的图像引用，调用 Vision LLM（如 GPT-4o）进行视觉理解。
 			- 动作：生成高保真的文本描述（Caption），描述图表逻辑或提取截图文字。
-			- 存储：将 Caption 文本“缝合”进 Chunk 的正文或 Metadata 中，打通模态隔阂，实现“搜文出图”。
+			- **存储方案（方案C：Text + Metadata 双写）**：
+				- **追加到 text**：将 Caption 注入到 chunk.text 中的图片占位符位置（格式：`[IMAGE: {caption}]`），确保 Caption 参与 embedding。
+				- **同时存到 metadata**：`image_captions` 字段存储图片引用到 caption 的映射。
+				- **降级标记**：`has_unprocessed_images: true` 标记存在未处理的图片引用。
 	- **工程特性**：Transform 步骤设计为原子化与幂等操作，支持针对特定 Chunk 的独立重试与增量更新，避免因 LLM 调用失败导致整个文档处理中断。
+	- **错误处理与 Metadata 记录规范**：
+		- Transform 阶段若发生错误（如 LLM 不可用、处理超时），需将错误信息记录在**每个 Chunk 的 metadata** 中（而非 Document 级别）：
+			- `transform_fallback`: 是否触发了 fallback（`true`/`false`）
+			- `transform_fallback_reason`: fallback 原因（如 `llm_unavailable`, `llm_error`, `timeout`）
+			- `transform_error_{transform_name}`: 特定 Transform 的错误类型（可选）
+		- 此设计确保单个 Chunk 的 Transform 失败不会导致整批处理中断，实现"容错继续"策略
+	- **Metadata 注入标记**：
+		- `enrichment_injected`: 标记富化的 title/summary/tags 是否已注入到 text（`true`/`false`）
+		- 当 Transform 失败 fallback 时，该标记应为 `false`
 
 - **Embedding (双路向量化)**
 	- **差量计算 (Incremental Embedding / Cost Optimization)**：
@@ -1063,7 +1108,185 @@ Hybrid Search 命中 Chunk（正文含 "[图片描述: 系统采用三层架构.
 
 ## 5. 系统架构与模块设计
 
-### 5.1 整体架构图
+### 5.1 核心数据结构
+
+本节定义系统中使用的基础数据结构，这些结构贯穿整个 ingestion 和 retrieval 流程。
+
+#### Document（文档）
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| id | str | 文档唯一标识符（由 PDF hash 生成，确保幂等性） |
+| text | str | 完整文档文本内容（Markdown 格式） |
+| metadata | Dict[str, Any] | 文档级元数据 |
+
+**metadata 标准字段**：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| source_path | str | 原始文件路径 |
+| doc_type | str | 文档类型（如 "pdf"） |
+| pdf_hash | str | PDF 文件的 SHA256 哈希值 |
+| page_count | int | PDF 总页数 |
+| images | List[Dict] | 图片引用列表（如果没有图片则为空列表 `[]`） |
+| load_error | str | 错误类型（如有） |
+| load_error_detail | str | 错误详情（如有） |
+
+**images 列表每个元素的字段**：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| index | int | 全局序号 |
+| page | int | 所在页码 |
+| image_index_on_page | int | 该页第几张 |
+| filename | str | 文件名（如 `img_0.png`） |
+| path | str | 绝对路径 |
+| relative_path | str | 相对于 extracted_images 根目录的路径 |
+| width | int | 图片宽度 |
+| height | int | 图片高度 |
+| ext | str | 扩展名 |
+| md_ref | str | Markdown 图片引用（如 `![page1_img0](img_0.png)`） |
+
+```python
+@dataclass
+class Document:
+    id: str
+    text: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+```
+
+#### Chunk（片段）
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| id | str | Chunk 唯一标识符（由内容 hash 生成） |
+| text | str | Chunk 文本内容 |
+| metadata | Dict[str, Any] | Chunk 级元数据 |
+| start_offset | int | 在原始 Document 中的字符起始位置 |
+| end_offset | int | 在原始 Document 中的字符结束位置 |
+
+**metadata 标准字段**：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| source | str | 来源文件路径 |
+| chunk_index | int | 块在文档中的序号 |
+| splitter | str | Splitter 类型（如 "recursive"） |
+| source_document_id | str | 源文档 ID |
+| images | List[Dict] | 块中包含的图片引用列表（传递自 Document） |
+| title | str | 块级标题（Transform 阶段生成） |
+| summary | str | 块级摘要（Transform 阶段生成） |
+| tags | List[str] | 主题标签（Transform 阶段生成） |
+| enrichment_injected | bool | 是否已注入富化信息 |
+
+**images 列表每个元素的字段**：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| index | int | 全局序号 |
+| page | int | 所在页码 |
+| filename | str | 文件名 |
+| path | str | 绝对路径 |
+| relative_path | str | 相对路径 |
+| width | int | 图片宽度 |
+| height | int | 图片高度 |
+| md_ref | str | Markdown 图片引用 |
+
+```python
+@dataclass
+class Chunk:
+    id: str
+    text: str
+    metadata: Dict[str, Any] = field(default_factory=dict)
+    start_offset: int = 0
+    end_offset: int = 0
+```
+
+#### Record（存储记录）
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| chunk_id | str | 关联的 Chunk ID |
+| collection | str | 所属集合名称 |
+| dense_vector | List[float] | 稠密向量（Embedding 输出） |
+| sparse_vector | Dict[str, float] | 稀疏 BM25 向量 |
+| metadata | Dict[str, Any] | 扩展元数据 |
+
+**metadata 标准字段**：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| source | str | 来源文件路径 |
+| chunk_index | int | 块在文档中的序号 |
+| title | str | 块级标题 |
+| summary | str | 块级摘要 |
+| tags | List[str] | 主题标签 |
+| images | List[Dict] | 图片引用列表（包含 caption 信息） |
+| enrichment_injected | bool | 是否已注入富化信息 |
+
+**images 列表每个元素的字段**（Transform 阶段会追加 caption）：
+
+| 字段 | 类型 | 说明 |
+|-----|-----|-----|
+| filename | str | 文件名 |
+| page | int | 所在页码 |
+| path | str | 绝对路径 |
+| caption | str | 图片描述（由 ImageCaptioner 生成） |
+| md_ref | str | Markdown 图片引用 |
+
+```python
+@dataclass
+class Record:
+    chunk_id: str
+    collection: str
+    dense_vector: Optional[List[float]] = None
+    sparse_vector: Optional[Dict[str, float]] = None
+    metadata: Dict[str, Any] = field(default_factory=dict)
+```
+
+#### 数据结构关系图
+
+```
+Document
+    │
+    ▼  Splitter.split_document()
+    │
+Chunk ─────────────────────────────────────────────┐
+    │                                             │
+    ▼  Embedding                                  ▼  BM25 Indexer
+    │
+DenseVector ◄────────────────────────────────────┘
+    │
+    ▼  VectorUpserter
+    │
+Record
+```
+
+#### Splitter 接口契约
+
+所有 Splitter 实现必须实现以下接口：
+
+```python
+class BaseSplitter(ABC):
+    @abstractmethod
+    def split_document(self, document: Document, trace: Any | None = None) -> SplitResult:
+        """将 Document 切分为多个 Chunk。
+
+        Args:
+            document: 待切分的 Document 对象
+            trace: 可选的追踪上下文
+
+        Returns:
+            SplitResult，包含 List[Chunk] 和元数据
+        """
+        ...
+
+    def split_text(self, text: str, trace: Any | None = None) -> SplitResult:
+        """兼容层：直接切分文本字符串（deprecated，推荐使用 split_document）"""
+        ...
+```
+
+### 5.2 整体架构图
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -1651,32 +1874,33 @@ observability:
 
 | 任务编号 | 任务名称 | 状态 | 完成日期 | 备注 |
 |---------|---------|------|---------|------|
-| B1 | LLM 抽象接口与工厂 | [ ] | - | |
-| B2 | Embedding 抽象接口与工厂 | [ ] | - | |
-| B3 | Splitter 抽象接口与工厂 | [ ] | - | |
-| B4 | VectorStore 抽象接口与工厂 | [ ] | - | |
-| B5 | Reranker 抽象接口与工厂（含 None 回退） | [ ] | - | |
-| B6 | Evaluator 抽象接口与工厂 | [ ] | - | |
-| B7.1 | OpenAI-Compatible LLM 实现 | [ ] | - | |
-| B7.2 | Anthropic Claude LLM 实现 | [ ] | - | |
-| B7.3 | Ollama LLM 实现 | [ ] | - | |
-| B7.4 | OpenAI Embedding 实现 | [ ] | - | |
-| B7.5 | Local Embedding 实现 | [ ] | - | |
-| B7.6 | Recursive Splitter 默认实现 | [ ] | - | |
-| B7.7 | ChromaStore 默认实现 | [ ] | - | |
-| B7.8 | LLM Reranker 实现 | [ ] | - | |
-| B7.9 | Cross-Encoder Reranker 实现 | [ ] | - | |
+| B1 | LLM 抽象接口与工厂 | [x] | 2026-04-20 | BaseLLM + LLMFactory |
+| B2 | Embedding 抽象接口与工厂 | [x] | 2026-04-20 | BaseEmbedding + EmbeddingFactory |
+| B3 | Splitter 抽象接口与工厂 | [x] | 2026-04-20 | BaseSplitter + SplitterFactory |
+| B4 | VectorStore 抽象接口与工厂 | [x] | 2026-04-20 | BaseVectorStore + VectorStoreFactory |
+| B5 | Reranker 抽象接口与工厂（含 None 回退） | [x] | 2026-04-20 | BaseReranker + NoneReranker + RerankerFactory |
+| B6 | Evaluator 抽象接口与工厂 | [x] | 2026-04-20 | BaseEvaluator + CustomEvaluator + EvaluatorFactory |
+| B7.1 | OpenAI-Compatible LLM 实现 | [x] | 2026-04-22 | OpenAI + Azure + DeepSeek LLM |
+| B7.2 | Anthropic Claude LLM 实现 | [x] | 2026-04-22 | ClaudeLLM |
+| B7.3 | Ollama LLM 实现 | [x] | 2026-04-22 | OllamaLLM |
+| B7.4 | OpenAI Embedding 实现 | [x] | 2026-04-22 | OpenAIEmbedding |
+| B7.5 | Local Embedding 实现 | [x] | 2026-04-22 | LocalEmbedding |
+| B7.6 | Recursive Splitter 默认实现 | [x] | 2026-04-22 | RecursiveSplitter |
+| B7.7 | ChromaStore 默认实现 | [x] | 2026-04-22 | ChromaStore |
+| B7.8 | LLM Reranker 实现 | [x] | 2026-04-22 | LLMReranker |
+| B7.9 | Cross-Encoder Reranker 实现 | [x] | 2026-04-22 | CrossEncoderReranker |
 
 #### 阶段 C：Ingestion Pipeline MVP
 
 | 任务编号 | 任务名称 | 状态 | 完成日期 | 备注 |
 |---------|---------|------|---------|------|
-| C1 | 定义核心数据模型（Document/Chunk/Record） | [ ] | - | |
-| C2 | 文件完整性检查（SHA256） | [ ] | - | |
-| C3 | Loader 抽象基类与 PDF Loader | [ ] | - | |
-| C4 | Splitter 集成（调用 Libs） | [ ] | - | |
-| C5 | Transform 基类 + ChunkRefiner | [ ] | - | |
-| C6 | MetadataEnricher | [ ] | - | |
+| C1 | 定义核心数据模型（Document/Chunk/Record） | [x] | 2026-04-23 | |
+| C2 | 文件完整性检查（SHA256） | [x] | 2026-04-23 | |
+| C3.1 | PDF Loader（纯文字，MarkItDown） | [x] | 2026-04-24 | |
+| C3.2 | PDF Loader（带图片，PyMuPDF） | [x] | 2026-04-24 | |
+| C4 | Splitter 集成（调用 Libs） | [x] | 2026-04-23 | |
+| C5 | Transform 基类 + ChunkRefiner | [x] | 2026-04-23 | |
+| C6 | MetadataEnricher | [x] | 2026-04-23 | |
 | C7 | ImageCaptioner | [ ] | - | |
 | C8 | DenseEncoder | [ ] | - | |
 | C9 | SparseEncoder | [ ] | - | |
@@ -1979,7 +2203,7 @@ observability:
 
 > 注：本阶段严格按 5.4.1 的离线数据流落地，并优先实现“增量跳过（SHA256）”。
 
-### C1：定义核心数据模型（Document/Chunk/Record）
+### C1：定义核心数据模型（Document/Chunk/Record） - [x] DONE
 - **目标**：定义 ingestion 与 retrieval 共用的数据结构（最少字段：text、metadata、ids）。
 - **修改文件**：
   - `src/ingestion/__init__.py`（若需新增 `src/ingestion/models.py`，需同步在 5.2 目录结构中补充）
@@ -1990,8 +2214,8 @@ observability:
 - **验收标准**：模型可序列化（dict/json）并在测试中断言字段稳定。
 - **测试方法**：`pytest -q tests/unit/test_models.py`。
 
-### C2：文件完整性检查（SHA256）
-- **目标**：在Libs中实现 `file_integrity.py`：计算文件 hash，并提供“是否跳过”的判定接口（先用本地 cache 文件/SQLite 任一实现，后续可替换）。
+### C2：文件完整性检查（SHA256） - [x] DONE
+- **目标**：在Libs中实现 `file_integrity.py`：计算文件 hash，并提供”是否跳过”的判定接口（先用本地 cache 文件/SQLite 任一实现，后续可替换）。
 - **修改文件**：
   - `src/libs/loader/file_integrity.py`
   - `tests/unit/test_file_integrity.py`
@@ -2002,27 +2226,56 @@ observability:
 - **验收标准**：同一文件多次 hash 一致；标记 success 后应 skip。
 - **测试方法**：`pytest -q tests/unit/test_file_integrity.py`。
 
-### C3：Loader 抽象基类与 PDF Loader 壳子
-- **目标**：在Libs中定义 `BaseLoader`，并实现 `PdfLoader` 的最小行为。
+### C3.1：PDF Loader（纯文字，MarkItDown）- [x] DONE
+- **目标**：使用 MarkItDown 作为首选解析器，将纯文字 PDF 转换为 Markdown。
 - **修改文件**：
-  - `src/libs/loader/base_loader.py`
   - `src/libs/loader/pdf_loader.py`
   - `tests/unit/test_loader_pdf_contract.py`
 - **实现类/函数**：
-  - `BaseLoader.load(path) -> Document`
-  - `PdfLoader.load(path)`
-- **验收标准**：对 sample PDF（fixtures）能产出 Document，metadata 至少含 `source_path`。
-- **测试方法**：`pytest -q tests/unit/test_loader_pdf_contract.py`。
+  - `PDFLoader._load_with_markitdown(path) -> str`
+- **验收标准**：
+  1. 对任意 PDF 文件能产出 `Document` 对象
+  2. `Document.metadata` 至少包含：`source_path`、`doc_type`、`page_count`、`pdf_hash`
+  3. `Document.text` 为 Markdown 格式
+  4. 如果 PDF 有错误（如文件损坏），`metadata` 中应包含 `load_error` 字段
+- **测试方法**：`pytest -q tests/unit/test_loader_pdf_contract.py`
 
-### C4：Splitter 集成（调用 Libs）
-- **目标**：在 Pipeline 中集成 `libs.splitter`，验证 Splitter 工厂配置是否生效。
+### C3.2：PDF Loader（带图片，PyMuPDF）- [x] DONE
+- **目标**：使用 PyMuPDF 提取 PDF 中的图片，生成带图片引用的 Markdown。
 - **修改文件**：
+  - `src/libs/loader/pdf_loader.py`
+  - `tests/unit/test_loader_pdf_image_extraction.py`
+- **实现类/函数**：
+  - `PDFLoader._load_with_pymupdf(path, pdf_hash) -> (markdown_text, images_info)`
+  - `PDFLoader.get_storage_info(pdf_path) -> dict`
+- **验收标准**：
+  1. PDF 中的图片提取并保存到 `extracted_images/{pdf_hash}/images/` 目录
+  2. `manifest.json` 记录 PDF 信息和页面对应关系
+  3. `Document.text` 包含 Markdown 图片引用：`![alt](filename)`
+  4. `Document.metadata["images"]` 是包含完整图片信息的列表，每个元素包含：
+     - `index`, `page`, `image_index_on_page`, `filename`, `path`, `relative_path`
+     - `width`, `height`, `ext`, `md_ref`
+  5. 相同 PDF 多次加载产生相同的 `pdf_hash`（幂等性）
+- **测试方法**：`pytest -q tests/unit/test_loader_pdf_image_extraction.py`
+
+### C4：Splitter 集成（调用 Libs）- [x] DONE
+- **目标**：在 Pipeline 中集成 `libs.splitter`，验证 Splitter 工厂配置是否生效，并正确处理 Markdown 图片引用的传递。
+- **修改文件**：
+  - `src/libs/splitter/recursive_splitter.py`
   - `src/ingestion/pipeline.py`
   - `tests/unit/test_ingestion_splitter_integration.py`
-- **验收标准**：通过配置切换（例如改变 chunk_size），Ingestion Pipeline 产出的 chunk 长度发生相应变化。
-- **测试方法**：`pytest -q tests/unit/test_ingestion_splitter_integration.py`。
+- **图片处理机制**：
+  - `RecursiveSplitter` 使用正则 `![]()` 匹配 Markdown 图片引用
+  - 分割时将 `Document.metadata["images"]` 中的图片信息按引用分配到各 `Chunk.metadata["images"]`
+  - 每个 Chunk 只保留其文本中实际引用的图片
+- **验收标准**：
+  - 通过配置切换（例如改变 chunk_size），Ingestion Pipeline 产出的 chunk 长度发生相应变化。
+  - 包含图片的 Document 分割后，每个 Chunk 保留其引用的图片信息到 `metadata["images"]`
+  - 无图片的 Chunk 其 `metadata["images"]` 为空列表
+  - 使用真实 PDF（如 TEST.pdf）验证图片信息正确传递
+- **测试方法**：`pytest -q tests/unit/test_ingestion_splitter_integration.py`
 
-### C5：Transform 抽象基类 + ChunkRefiner（规则去噪 + 可选 LLM 重写）
+### C5：Transform 抽象基类 + ChunkRefiner（规则去噪 + 可选 LLM 重写） - [x] DONE
 - **目标**：定义 `BaseTransform`；实现 `ChunkRefiner`：先做规则去噪，再支持（可选）LLM 重写/规范化，并提供可配置开关与失败降级（LLM 不可用/异常时不阻塞 ingestion）。
 - **修改文件**：
   - `src/ingestion/transform/base_transform.py`
@@ -2035,8 +2288,13 @@ observability:
   - 降级行为：LLM 调用失败时回退到规则结果（可在 metadata 标记降级原因，但不抛出致命异常）。
 - **测试方法**：`pytest -q tests/unit/test_chunk_refiner.py`。
 
-### C6：MetadataEnricher（规则增强 + 可选 LLM 增强 + 降级）
+### C6：MetadataEnricher（规则增强 + 可选 LLM 增强 + 降级） - [x] DONE
 - **目标**：实现元数据增强模块：提供规则增强的默认实现（例如从 chunk 文本抽取/推断 title、生成简短 summary、打 tags），并支持可选 LLM 增强（可配置开关 + 失败降级，不阻塞 ingestion）。
+- **优先级策略（LLM 优先，失败 fallback 到规则）**：
+  - 若 `use_llm=True` 且 `llm_client` 可用，先尝试 LLM 富化
+  - 若 LLM 成功（未触发 fallback），直接使用 LLM 结果（**不再调用规则，避免重复**）
+  - 若 LLM 失败/不可用/返回空，回退到规则富化
+  - 这样避免了在 LLM 可用时仍然先调用规则模式导致的重复处理
 - **修改文件**：
   - `src/ingestion/transform/metadata_enricher.py`
   - `tests/unit/test_metadata_enricher_contract.py`

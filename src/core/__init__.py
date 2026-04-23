@@ -1,1 +1,1 @@
-"""Core layer - Business logic and query engine."""
+"""核心层 - 业务逻辑和查询引擎。"""

@@ -3,7 +3,9 @@ name = "modular-rag-mcp-server"
 version = "0.1.0"
 description = "A pluggable, observable Modular RAG MCP Server"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = [
+    "langchain-core>=0.1.0",
+]
 
 [project.optional-dependencies]
 dev = [

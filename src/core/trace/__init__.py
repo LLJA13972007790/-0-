@@ -1,1 +1,1 @@
-"""Trace Context module."""
+"""追踪上下文模块。"""

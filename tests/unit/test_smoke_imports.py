@@ -1,10 +1,10 @@
-"""Smoke test: verify key package imports work.
+"""冒烟测试：验证关键包导入工作。
 
-This test validates that all core modules can be imported
-without errors. It serves as a basic health check.
+此测试验证所有核心模块都可以导入而不出错。
+它作为基本健康检查。
 
-Markers:
-    @pytest.mark.unit - marks this as a unit test
+标记:
+    @pytest.mark.unit - 将此标记为单元测试
 """
 
 import pytest
@@ -12,23 +12,23 @@ import pytest
 
 @pytest.mark.unit
 def test_core_modules_importable() -> None:
-    """Verify core package structure exists."""
-    # These will fail until modules are implemented
-    # but at least the package structure should be importable
+    """验证核心包结构存在。"""
+    # 这些会失败，直到模块被实现
+    # 但至少包结构应该是可导入的
     import src
     assert hasattr(src, "__path__")
 
 
 @pytest.mark.unit
 def test_pytest_configuration() -> None:
-    """Verify pytest is properly configured with markers."""
-    # This always passes - just verifying pytest works
+    """验证 pytest 正确配置了标记。"""
+    # 这总是通过 - 只是验证 pytest 工作
     assert True
 
 
 @pytest.mark.unit
 def test_test_directory_structure() -> None:
-    """Verify test directory structure is properly set up."""
+    """验证测试目录结构正确设置。"""
     import tests
     import tests.unit
     import tests.integration

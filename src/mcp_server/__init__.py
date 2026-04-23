@@ -1,1 +1,1 @@
-"""MCP Server Layer - Protocol handler and tools."""
+"""MCP 服务器层 - 协议处理器和工具。"""

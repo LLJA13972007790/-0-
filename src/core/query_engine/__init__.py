@@ -1,1 +1,1 @@
-"""Query Engine module."""
+"""查询引擎模块。"""
